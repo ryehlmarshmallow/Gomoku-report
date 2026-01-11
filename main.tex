@@ -1,0 +1,1863 @@
+\documentclass{article}
+
+% ============================================================
+% PACKAGES
+% ============================================================
+\usepackage{graphicx}
+\usepackage[utf8]{inputenc}
+\usepackage[a4paper, margin=1in]{geometry}
+\usepackage{parskip}
+\usepackage{float}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsbsy}
+\usepackage{multicol}
+\usepackage{esint}
+\usepackage{hyperref}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{bytefield}
+
+\allowdisplaybreaks
+
+% ============================================================
+% GRAPHICS PATH
+% ============================================================
+\graphicspath{{image/}}
+
+% ============================================================
+% CODE LISTING STYLE
+% ============================================================
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+\lstdefinestyle{cppstyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2,
+    language=C++
+}
+\lstset{style=cppstyle}
+
+% ============================================================
+% TITLE AND METADATA
+% ============================================================
+\title{\Huge Introduction to Artificial Intelligence \\ \LARGE Gomoku Engine: A High-Performance Implementation}
+\author{Group 01}
+\date{}
+
+\begin{document}
+
+% ============================================================
+% TITLE PAGE
+% ============================================================
+\begin{titlepage}
+    \centering
+    
+    % School Name
+    {\Large\bfseries \uppercase{Hanoi University of Science and Technology}\par}
+    {\large School of Information and Communication Technology\par}
+    \rule{0.8\textwidth}{1pt}
+    \vspace{1cm}
+    
+    \includegraphics[width=0.3\textwidth]{image/logo-soict-hust.png}
+    \vspace{2.5cm}
+    
+    {\Large Introduction to Artificial Intelligence\par}
+    \vspace{0.5cm}
+    
+    {\Huge\bfseries Gomoku\par}
+    \vspace{1.4cm}
+    
+    {\large\bfseries Submitted by:\par}
+    \vspace{0.3cm}
+    
+    \begin{tabular}{l l}
+        \textbf{Name:} & Dao Minh Tam \\
+        \textbf{ID:} & 202400115 \\
+        \textbf{Email:} & tam.dm2400115@sis.hust.edu.vn \\
+        & \\
+        \textbf{Name:} & Dinh Tuan Minh \\
+        \textbf{ID:} & 202416721 \\
+        \textbf{Email:} & minh.dt2400167@sis.hust.edu.vn \\
+        & \\
+        \textbf{Name:} & Dang Xuan Bach \\
+        \textbf{ID:} & 202416664 \\
+        \textbf{Email:} & bach.dx2416664@sis.hust.edu.vn \\
+        & \\
+        \textbf{Name:} & Truong Tue Minh \\ 
+        \textbf{ID:} & 202416719 \\
+        \textbf{Email:} & minh.tt241719@sis.hust.edu.vn \\
+    \end{tabular}
+    
+    \vspace{2cm}
+    
+    % Course Information
+    {
+        \large
+    \begin{tabular}{l l}
+        \textbf{Group:} & 01 \\
+        \textbf{Course ID:} & 162064 \\
+        \textbf{Semester:} & 20251 \\
+        \textbf{Instructor:} & Dr. Dam Quang Tuan \\
+    \end{tabular}
+    }
+    
+    \vfill
+    
+    % Date
+    {\large \today\par}
+
+\end{titlepage}
+
+\tableofcontents
+
+\newpage
+
+\begin{abstract}
+This report presents a comprehensive technical documentation of a high-performance Gomoku (Five in a Row) engine developed using modern C++ (C++20). The engine employs the \textbf{Negamax} framework enhanced with \textbf{Principal Variation Search (PVS)} and aggressive Alpha-Beta pruning, complemented by a specialized \textbf{Victory by Continuous Four (VCF)} tactical solver. The board is represented using bitboards with hardware-accelerated operations via SIMD instructions (\texttt{\_pdep\_u64}, \texttt{popcount}, \texttt{countr\_zero}); a software fallback is provided for platforms without BMI2 support (e.g., ARM, older x86), making the engine fully portable. A lock-free transposition table utilizes 64-bit atomic operations and Zobrist hashing for position caching, with FastRange indexing (\texttt{mul\_hi64}) for minimal latency. Multi-threaded parallel search follows the \textbf{Lazy SMP} paradigm with cache-line-aligned thread data to prevent false sharing. All move lists are stored in a custom \texttt{inplace\_vector} container that eliminates heap allocations during search, keeping data in L1 cache. Pre-computed lookup tables for threat detection undergo rigorous cache analysis, and the transposition table allocation supports Linux Huge Pages (2MB) to minimize TLB misses. Experimental benchmarks demonstrate the engine's capability to search millions of nodes per second, achieving competitive superhuman-level play under strict time constraints.
+\end{abstract}
+
+\newpage
+
+\section{Introduction}
+
+\subsection{Background}
+Gomoku, also known as Five in a Row, is a two-player abstract strategy board game traditionally played on a $15 \times 15$ or $19 \times 19$ grid. Players alternate placing stones of their color on empty intersections, with the objective of forming an unbroken line of exactly five stones horizontally, vertically, or diagonally. Despite its simple rules, Gomoku exhibits remarkable strategic depth and has been proven to be a first-player win under optimal play \cite{allis1994}.
+
+The game's apparent simplicity belies its computational complexity. Unlike Chess or Go, Gomoku's forcing nature---where immediate threats must be addressed---creates deep tactical trees that require specialized search techniques. This makes Gomoku an ideal testbed for exploring the interplay between algorithmic sophistication and low-level hardware optimization.
+
+\subsection{Problem Statement}
+The primary challenge in developing a competitive Gomoku engine lies in managing the game's enormous state-space complexity. For a $16 \times 16$ board (as used in this implementation), the branching factor can exceed 200 in the early game, and the state-space complexity approaches $10^{100}$ positions. This presents a fundamental trade-off:
+
+\begin{itemize}
+    \item \textbf{Search Depth vs. Speed}: Deeper search provides better move quality but requires exponentially more time.
+    \item \textbf{Evaluation Accuracy vs. Computational Cost}: More sophisticated evaluation functions are more accurate but slower to compute.
+    \item \textbf{Memory Usage vs. Information Retention}: Larger transposition tables store more positions but consume system resources.
+    \item \textbf{Parallelism vs. Synchronization Overhead}: Multi-threading improves throughput but introduces coordination costs.
+\end{itemize}
+
+Na\"ive minimax search algorithms fail to explore sufficient depth within practical time constraints, necessitating sophisticated pruning techniques, specialized tactical searches, and hardware-optimized implementations.
+
+\subsection{Project Goals}
+The goal of this project is to develop a Gomoku engine capable of playing at a superhuman level under strict time constraints. Specifically, we aim to:
+
+\begin{enumerate}
+    \item Implement efficient board representation using bitboards with SIMD intrinsics
+    \item Develop advanced search algorithms (Negamax + PVS, VCF) with aggressive pruning
+    \item Utilize lock-free transposition tables with Zobrist hashing and 64-bit atomic operations
+    \item Achieve multi-core parallelization via Lazy SMP with minimal synchronization
+    \item Minimize memory allocation overhead through custom stack-based data structures
+    \item Optimize memory access patterns for CPU cache hierarchy (L1/L2/L3) and TLB efficiency
+\end{enumerate}
+
+\section{Data Structures and Preprocessing}
+
+This section provides a deep technical analysis of the pre-computed lookup tables and data structures that form the foundation of the engine's performance. Understanding these structures is essential, as they shift computational work from the hot path of move evaluation to a one-time initialization phase.
+
+\subsection{Data Source}
+This project implements a \textbf{logic-based game engine} rather than a machine learning approach. Consequently, no external dataset is used for training. The engine's playing strength derives entirely from:
+
+\begin{itemize}
+    \item Algorithmic search depth and pruning efficiency
+    \item Hand-crafted evaluation heuristics based on pattern recognition
+    \item Pre-computed lookup tables for threat detection
+\end{itemize}
+
+\subsection{Fundamental Types and Threat Model}
+
+This subsection documents the core type definitions from \texttt{src/types.hpp} and maps them to the theoretical threat taxonomy \cite{czajka2020}.
+
+\subsubsection{Coordinate Structure (\texttt{Coord})}
+
+The \texttt{Coord} structure represents a board position:
+
+\begin{lstlisting}[caption={\texttt{Coord} structure from \texttt{src/types.hpp}}]
+struct Coord {
+    std::size_t row;
+    std::size_t col;
+
+    Coord() = default;
+    constexpr Coord(const std::size_t row, const std::size_t col) 
+        : row{row}, col{col} {}
+
+    bool operator==(const Coord& other) const { 
+        return row == other.row && col == other.col; 
+    }
+    bool operator!=(const Coord& other) const { 
+        return !(*this == other); 
+    }
+};
+\end{lstlisting}
+
+\textbf{Design Characteristics:}
+\begin{itemize}
+    \item \textbf{POD (Plain Old Data)}: The structure is trivially copyable and trivially destructible, enabling \texttt{memcpy} optimizations and predictable memory layout.
+    \item \textbf{Register-Friendly}: On 64-bit systems, two \texttt{std::size\_t} fields total 16 bytes. While this exceeds a single register, the structure can be passed efficiently in two registers or via stack with minimal overhead.
+    \item \textbf{Constexpr Construction}: The constructor is \texttt{constexpr}, allowing compile-time coordinate creation for constants like \texttt{COORD\_NULL}.
+\end{itemize}
+
+\subsubsection{Threat Type Enumeration (\texttt{ThreatType})}
+
+The \texttt{ThreatType} enumeration classifies all possible threat patterns according to their severity and forcing nature:
+
+\begin{lstlisting}[caption={\texttt{ThreatType} enumeration from \texttt{src/types.hpp}}]
+enum ThreatType : std::uint8_t {
+    NONE = 0,
+
+    ONE_SIMPLE = 1,
+    ONE_BROKEN_SIMPLE = 2,
+    ONE_BROKEN = 3,
+    ONE_BROKEN_OPEN = 4,
+    ONE_OPEN = 5,
+
+    TWO_SIMPLE = 6,
+    TWO_BROKEN_SIMPLE = 7,
+    TWO_BROKEN_OPEN = 8,
+    TWO_OPEN = 9,
+
+    THREE_SIMPLE = 10,
+    THREE_BROKEN = 11,
+    THREE_OPEN = 12,
+
+    FOUR_SIMPLE = 13,
+    FOUR_OPEN = 14,
+
+    FIVE = 15,
+
+    THREAT_NB = 16
+};
+\end{lstlisting}
+
+\subsubsection{Threat Classification}
+
+Following the theoretical framework from \cite{czajka2020}, threats are categorized into three classes based on their game-theoretic properties:
+
+\begin{table}[H]
+\centering
+\caption{Threat Type Classification and Mapping}
+\label{tab:threat_classification}
+\begin{tabular}{llcp{6.5cm}}
+\toprule
+\textbf{Enum Value} & \textbf{Category} & \textbf{$(a, b)$} & \textbf{Description} \\
+\midrule
+\texttt{FIVE} & Winning & $(5, 1)$ & Immediate five-in-a-row. Game ends. \\
+\texttt{FOUR\_OPEN} & Winning & $(4, 2)$ & Open four: two winning spots (A and B). Undefendable unless opponent has a five. \\
+\midrule
+\texttt{FOUR\_SIMPLE} & Forcing & $(4, 1)$ & Simple four: threatens five in exactly one spot. Opponent \emph{must} block or counter with a five. \\
+\texttt{THREE\_OPEN} & Forcing & $(3, 3)$ & Open three: requires 4 empty spaces, but only 2 are valid defenses. Creates open four if undefended. \\
+\texttt{THREE\_BROKEN} & Forcing & $(3, 2)$ & Broken three: 3 empty spots involved, any can be used as defense. Weaker than open three. \\
+\midrule
+\texttt{THREE\_SIMPLE} & Non-forcing & $(3, 1)$ & Three stones with only one extension path. \\
+\texttt{TWO\_OPEN} & Non-forcing & $(2, 4)$ & Two stones extendable to five in 4 ways. \\
+\texttt{TWO\_BROKEN\_OPEN} & Non-forcing & $(2, 3)$ & Two stones extendable in 3 ways. \\
+\texttt{TWO\_BROKEN\_SIMPLE} & Non-forcing & $(2, 2)$ & Two stones extendable in 2 ways. \\
+\texttt{TWO\_SIMPLE} & Non-forcing & $(2, 1)$ & Two stones extendable in 1 way. \\
+\texttt{ONE\_*} & Non-forcing & $(1, 1..5)$ & Single stone patterns with varying extension potential. \\
+\texttt{NONE} & --- & --- & No threat in this direction. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The notation $(a, b)$ follows Czajka's convention where $a$ is the number of aligned stones (severity) and $b$ is the number of ways to complete a five.
+
+\subsubsection{Detailed Category Definitions with Visual Examples}
+
+\textbf{Winning Threats: Five and Open Four}
+
+A \textbf{winning threat} cannot be defended by a single blocking move:
+
+\begin{itemize}
+    \item \texttt{FIVE}: An immediate win consisting of exactly five consecutive stones in a line. The game ends immediately.
+    
+    \item \texttt{FOUR\_OPEN}: Four consecutive stones with open ends on both sides. This creates \emph{two} winning spots simultaneously. If the opponent blocks at spot a, the attacker wins at spot b, and vice versa. The \emph{only} defense is to play a more severe counter-threat---a \texttt{FIVE}.
+\end{itemize}
+
+This is why \texttt{FOUR\_OPEN} is functionally equivalent to winning \cite{czajka2020}.
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}{0.45\textwidth}
+\centering
+\includegraphics[scale=0.35]{threat_example_five.png}
+\caption{Five: Five consecutive stones (immediate win)}
+\label{fig:threat_five}
+\end{subfigure}
+\hfill
+\begin{subfigure}{0.45\textwidth}
+\centering
+\includegraphics[scale=0.35]{threat_example_open_four.png}
+\caption{Open Four: Four stones with two winning spots}
+\label{fig:threat_open_four}
+\end{subfigure}
+\caption{Winning threats: Five and Open Four}
+\label{fig:winning_threats}
+\end{figure}
+
+\textbf{Forcing Threats: Four, Three Open, and Three Broken}
+
+A \textbf{forcing threat} demands an immediate response from the opponent:
+
+\begin{itemize}
+    \item \texttt{FOUR\_SIMPLE}: Four consecutive stones with only one open end that threatens to form a five. The opponent \emph{must} block that specific spot or play a \texttt{FIVE} counter-threat. Unlike \texttt{FOUR\_OPEN}, there is exactly one defensive spot.
+    
+    \item \texttt{THREE\_OPEN}: Three consecutive stones with open space on both sides, typically requiring four empty cells total (two on each side). Due to the geometry, only \emph{two} of the four cells are valid defensive moves. For example, in the pattern \texttt{..XXX..}, the opponent must block at one of the two adjacent cells (b or c). Blocking at the far ends (a or d) still allows the attacker to form an open four. This asymmetry is critical for VCF search effectiveness.
+    
+    \item \texttt{THREE\_BROKEN}: Three stones with a gap between them (e.g., \texttt{.X.XX.} or \texttt{O.XXX..}). This is a forcing threat but weaker than \texttt{THREE\_OPEN} because any of the empty spots can serve as a valid defense. The opponent has more flexibility in choosing where to block.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}{0.30\textwidth}
+\centering
+\includegraphics[scale=0.3]{threat_example_simple_four.png}
+\caption{Simple Four}
+\label{fig:threat_simple_four}
+\end{subfigure}
+\hfill
+\begin{subfigure}{0.30\textwidth}
+\centering
+\includegraphics[scale=0.3]{threat_example_open_three.png}
+\caption{Open Three}
+\label{fig:threat_open_three}
+\end{subfigure}
+\hfill
+\begin{subfigure}{0.30\textwidth}
+\centering
+\includegraphics[scale=0.3]{threat_example_broken_three.png}
+\caption{Broken Three}
+\label{fig:threat_broken_three}
+\end{subfigure}
+\caption{Forcing threats: Simple Four, Open Three, and Broken Three}
+\label{fig:forcing_threats}
+\end{figure}
+
+\textbf{Non-Forcing Threats: Three Simple and Below}
+
+\textbf{Non-forcing threats} do not require immediate response but build positional potential:
+
+\begin{itemize}
+    \item \texttt{THREE\_SIMPLE}: Three consecutive stones that can be extended in only one direction (blocked on one end). While still significant, this is far less forcing than open or broken threes.
+    
+    \item \texttt{TWO\_OPEN}: Two stones that can be extended in up to four different ways to eventually form a five.
+    
+    \item Lower patterns (\texttt{TWO\_BROKEN\_OPEN}, \texttt{TWO\_BROKEN\_SIMPLE}, \texttt{TWO\_SIMPLE}, \texttt{ONE\_*}): Single stones and stone pairs contribute positional value but are not immediately threatening.
+    
+    \item They may evolve into forcing threats as additional stones are placed.
+    \item The opponent can safely ignore them to pursue their own strategy.
+    \item Their value lies in \emph{potential}---contributing to the static evaluation score.
+\end{itemize}
+
+\subsubsection{Severity Ordering and Counter-Threat Logic}
+
+The \texttt{ThreatType} enum is deliberately ordered by increasing severity:
+\begin{equation*}
+    \texttt{NONE} < \texttt{ONE\_*} < \texttt{TWO\_*} < \texttt{THREE\_*} < \texttt{FOUR\_*} < \texttt{FIVE}
+\end{equation*}
+
+This ordering enables a critical optimization in VCF search: \textbf{counter-threat validation via integer comparison}. Instead of answering a forcing threat, one may counter with a \emph{more severe} forcing counter-threat \cite{czajka2020}.
+
+In code, this translates to:
+\begin{lstlisting}[caption={Counter-threat severity check}]
+// A counter-threat is valid only if it's more severe
+if (counter_threat_type > current_threat_type) {
+    // Defender can ignore the threat and play counter-threat
+}
+\end{lstlisting}
+
+The severity hierarchy is:
+\begin{enumerate}
+    \item \textbf{Fives} ($=15$): Can counter any threat.
+    \item \textbf{Fours} ($=13, 14$): Can counter threes but not fives.
+    \item \textbf{Threes} ($=10, 11, 12$): Can counter only non-forcing threats.
+\end{enumerate}
+
+This allows the engine to use simple integer comparisons rather than explicit category checks, reducing branch misprediction and improving cache efficiency in the tight VCF search loop.
+
+\subsubsection{Table Structure and Memory Footprint}
+
+The core of the threat detection system lies in the \texttt{POTENTIAL\_THREAT} table, defined in \texttt{src/board.cpp}. For each possible line configuration (characterized by length and occupancy mask), the table stores the threat type for every cell position.
+
+A na\"ive threat table design might use:
+\begin{equation*}
+    \texttt{NaiveTable[Length][Mask]}
+\end{equation*}
+
+However, the actual implementation uses a more compact indexing scheme:
+\begin{equation*}
+    \texttt{idx} = (1 \ll \texttt{length}) + \texttt{mask}
+\end{equation*}
+
+This encodes both length and mask into a single index. For a 16-cell board line, the table size is:
+
+\begin{lstlisting}[caption={Threat table declaration from \texttt{src/board.cpp}}]
+constexpr std::size_t TABLE_SIZE = 1 << BOARD_SIZE;  // 65536
+
+std::uint64_t POTENTIAL_THREAT[TABLE_SIZE << 1];     // 131072 entries
+std::uint16_t POTENTIAL_FIVE_MASK[TABLE_SIZE << 1];
+std::uint16_t POTENTIAL_FOUR_OPEN_MASK[TABLE_SIZE << 1];
+std::uint16_t POTENTIAL_FOUR_SIMPLE_MASK[TABLE_SIZE << 1];
+\end{lstlisting}
+
+The memory footprint calculation:
+\begin{align*}
+    \texttt{POTENTIAL\_THREAT}: \quad &131072 \times 8 \text{ bytes} = 1,048,576 \text{ bytes} = 1 \text{ MB} \\
+    \texttt{POTENTIAL\_FIVE\_MASK}: \quad &131072 \times 2 \text{ bytes} = 262,144 \text{ bytes} = 256 \text{ KB} \\
+    \texttt{POTENTIAL\_FOUR\_OPEN\_MASK}: \quad &131072 \times 2 \text{ bytes} = 262,144 \text{ bytes} = 256 \text{ KB} \\
+    \texttt{POTENTIAL\_FOUR\_SIMPLE\_MASK}: \quad &131072 \times 2 \text{ bytes} = 262,144 \text{ bytes} = 256 \text{ KB} \\
+    \textbf{Total}: \quad &\approx 1.75 \text{ MB}
+\end{align*}
+
+\subsubsection{CPU Cache Hierarchy Analysis}
+
+Understanding how these tables interact with the CPU cache is critical for performance:
+
+\begin{table}[H]
+\centering
+\caption{Typical Modern CPU Cache Sizes}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Cache Level} & \textbf{Size} & \textbf{Latency} & \textbf{Threat Table Fit?} \\
+\midrule
+L1 Data Cache & 32--48 KB & $\sim$4 cycles & \textcolor{red}{No} \\
+L2 Cache & 256 KB--1 MB & $\sim$12 cycles & \textcolor{orange}{Partial} \\
+L3 Cache & 8--32 MB & $\sim$40 cycles & \textcolor{green}{Yes (fully)} \\
+Main Memory & --- & $\sim$200 cycles & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Analysis}: The 1.75 MB threat tables do \emph{not} fit in L1 cache, meaning every table lookup risks an L1 miss. However, they fit comfortably within L2/L3 cache. During search, the same line configurations are accessed repeatedly (especially common patterns like empty lines or lines with 1--2 stones), creating temporal locality that keeps hot entries in L2. This cache-friendly access pattern is \textbf{critical} for the engine's multi-million nodes-per-second throughput.
+
+\subsubsection{Threat Encoding with \texttt{\_pdep\_u64}}\label{sec:pdep_threat_encoding}
+
+Each 64-bit entry in \texttt{POTENTIAL\_THREAT} encodes threat types for up to 16 cells, with 4 bits per cell (supporting 16 threat levels). The \texttt{update\_line} function uses the BMI2 instruction \texttt{\_pdep\_u64} (Parallel Bit Deposit) to efficiently scatter these packed threats into memory:
+
+\begin{lstlisting}[caption={Threat update using \texttt{\_pdep\_u64} from \texttt{src/board.cpp}}]
+inline void update_line(ThreatType* row, ..., const Mask self, 
+                        const Mask opp, const std::size_t length) {
+    std::memset(row, NONE, 16 * sizeof(ThreatType));
+    // ...
+    constexpr std::uint64_t SPLIT_MASK = 0x0F0F0F0F0F0F0F0FULL;
+    
+    const std::uint64_t pot = POTENTIAL_THREAT[idx];
+    const std::uint64_t low = _pdep_u64(pot, SPLIT_MASK);
+    
+    std::memcpy(row + seg.start, &low, 8);
+    
+    if (seg.length > 8) {
+        const std::uint64_t high = _pdep_u64(pot >> 32, SPLIT_MASK);
+        std::memcpy(row + seg.start + 8, &high, 8);
+    }
+    // ...
+}
+\end{lstlisting}
+
+\textbf{How \texttt{\_pdep\_u64} works}: Given a source value and a mask, \texttt{\_pdep\_u64} deposits bits from the source into positions marked by 1-bits in the mask. With \texttt{SPLIT\_MASK = 0x0F0F0F0F0F0F0F0F}, each nibble (4 bits) of the mask extracts corresponding threat information. This converts a packed 64-bit threat encoding into 8 separate byte-sized threat values in a \emph{single instruction}---replacing what would otherwise be 8 shift-and-mask operations.
+
+\textbf{Design Rationale}: The decision to utilize \texttt{\_pdep\_u64} with a packed 4-bit representation instead of storing threats directly as 8-bit values is driven by \textbf{cache efficiency}. Since \texttt{ThreatType} values range only from 0 to 15, storing them as full bytes would require 128 bits (two \texttt{std::uint64\_t}s) per line configuration, doubling the \texttt{POTENTIAL\_THREAT} table size from 1 MB to 2 MB. By packing 16 threats into a single 64-bit integer, the engine halves the memory footprint, significantly reducing pressure on the CPU's L2/L3 cache. The negligible computational cost of the single-cycle \texttt{\_pdep\_u64} instruction is a worthwhile trade-off for the substantial reduction in memory bandwidth and cache miss latency during high-frequency table lookups.
+
+% _pdep visualization
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{image/pdep_u64_example.png}
+\caption{Parallel Bit Deposit operation for threat decoding}
+\label{fig:pdep}
+\end{figure}
+
+\subsection{Segment Splitting (\texttt{SPLIT} Array)}
+
+\subsubsection{Motivation}
+
+When an opponent's stone or the board edge blocks a line, it creates disjoint segments. The \texttt{SPLIT} table pre-computes how to divide a 16-cell line into contiguous segments of length $\geq 5$ (the minimum required for a winning threat).
+
+\subsubsection{Data Structure}
+
+\begin{lstlisting}[caption={Segment structures from \texttt{src/board.cpp}}]
+struct Segment {
+    std::uint8_t start;   // Starting position of segment
+    std::uint8_t length;  // Length of segment
+    
+    [[nodiscard]] bool is_null() const { 
+        return start == 0 && length == 0;
+    }
+};
+
+struct SplitResult {
+    Segment left;   // First contiguous segment
+    Segment right;  // Second contiguous segment (if exists)
+};
+
+SplitResult SPLIT[TABLE_SIZE];  // 65536 entries
+\end{lstlisting}
+
+\subsubsection{Why Only Two Segments?}
+
+On a 16-cell line, at most \textbf{two disjoint segments of length $\geq 5$} can exist. Consider:
+\begin{itemize}
+    \item Minimum segment length: 5 cells
+    \item Maximum line length: 16 cells
+    \item If one blocker exists at position $i$, it creates segments $[0, i-1]$ and $[i+1, 15]$
+    \item For both segments to have length $\geq 5$: need $i \geq 5$ and $15 - i \geq 5$, i.e., $5 \leq i \leq 10$
+    \item Two blockers would create 3 potential segments, but at least one would have length $< 5$
+\end{itemize}
+
+This constraint allows the \texttt{SplitResult} struct to use a fixed-size representation (2 segments) rather than a variable-length container, eliminating heap allocation entirely.
+
+\subsubsection{Initialization Logic}
+
+\begin{lstlisting}[caption={SPLIT table initialization from \texttt{src/board.cpp}}]
+for (std::size_t mask = 0; mask < TABLE_SIZE; ++mask) {
+    Segment& left = SPLIT[mask].left;
+    Segment& right = SPLIT[mask].right;
+    
+    std::size_t start = 0, length = 0;
+    for (std::size_t i = 0; i < BOARD_SIZE; ++i) {
+        if (mask >> i & 1) {  // Blocked position
+            if (length >= 5)
+                (left.is_null() ? left : right) = Segment{
+                    static_cast<std::uint8_t>(start),
+                    static_cast<std::uint8_t>(length)
+                };
+            start = i + 1;
+            length = 0;
+        } else {
+            ++length;
+        }
+    }
+    if (length >= 5)  // Handle trailing segment
+        (left.is_null() ? left : right) = Segment{...};
+}
+\end{lstlisting}
+
+\subsection{Coordinate Transformation Tables}
+
+\subsubsection{Mathematical Foundations}
+
+The engine maintains four line orientations: rows, columns, diagonals ($\searrow$), and anti-diagonals ($\swarrow$). Converting between board coordinates $(r, c)$ and line-specific indices requires the following transformations:
+
+\textbf{Diagonal ($\searrow$) Transformation:}
+\begin{align*}
+    d &= r - c + (N - 1) & \text{(diagonal index, range: } [0, 2N-2] \text{)} \\
+    i &= \min(r, c) & \text{(position within diagonal)}
+\end{align*}
+
+The diagonal length depends on the index:
+\begin{equation*}
+    \text{len}(d) = N - |r - c| = N - |d - (N-1)|
+\end{equation*}
+
+\textbf{Anti-diagonal ($\swarrow$) Transformation:}
+\begin{align*}
+    ad &= r + c & \text{(anti-diagonal index, range: } [0, 2N-2] \text{)} \\
+    i &= \min(r, N - 1 - c) & \text{(position within anti-diagonal)}
+\end{align*}
+
+The diagonal length depends on the index:
+\begin{equation*}
+    \text{len}(ad) = N - |r + c - (N - 1)| = N - |ad - (N - 1)|
+\end{equation*}
+
+\subsubsection{Implementation in Code}
+
+\textbf{Transformations} (from board coordinates to diagonal/anti-diagonal indices):
+
+\begin{lstlisting}[caption={Coordinate transformation functions from \texttt{src/board.cpp}}]
+inline DiagCoord diag_coord(const Coord& c) {
+    const int row = static_cast<int>(c.row);
+    const int col = static_cast<int>(c.col);
+    return DiagCoord{
+        row - col + (BOARD_SIZE - 1),               // d  = r - c + 15
+        std::min(c.row, c.col),                     // di = min(r, c)
+        BOARD_SIZE - std::abs(row - col)            // length
+    };
+}
+
+inline DiagCoord adiag_coord(const Coord& c) {
+    const int row = static_cast<int>(c.row);
+    const int col = static_cast<int>(c.col);
+    return DiagCoord{
+        c.row + c.col,                              // ad  = r + c
+        std::min(c.row, BOARD_SIZE - 1 - c.col),    // adi = min(r, N-1-c)
+        BOARD_SIZE - std::abs(row + col - static_cast<int>(BOARD_SIZE - 1))
+    };
+}
+\end{lstlisting}
+
+\textbf{Inverse Transformations} (from diagonal index and position back to board coordinates):
+
+\begin{lstlisting}[caption={Inverse coordinate functions}]
+inline Coord coord_from_diag(const std::size_t d, const std::size_t i) {
+    // d < N: upper-right triangle; d >= N: lower-left triangle
+    return d < BOARD_SIZE 
+        ? Coord{i, i + BOARD_SIZE - 1 - d} 
+        : Coord{i + d - BOARD_SIZE + 1, i};
+}
+
+inline Coord coord_from_adiag(const std::size_t d, const std::size_t i) {
+    if (d < BOARD_SIZE)
+        return Coord{i, d - i};
+    const std::size_t c = BOARD_SIZE - 1 - i;
+    return Coord{d - c, c};
+}
+\end{lstlisting}
+
+\subsubsection{Why Pre-computation Matters}
+
+Although these transformations involve only simple arithmetic, they appear in the \textbf{innermost loops} of move generation and threat scanning. Pre-computing results into arrays trades $O(1)$ table lookup for $O(1)$ arithmetic---but table lookups can be faster when:
+
+\begin{enumerate}
+    \item The table fits in L1/L2 cache (our coordinate tables are tiny: $<10$ KB total)
+    \item The arithmetic involves division, modulo, or branches (which have multi-cycle latency)
+    \item Multiple values are needed together (struct access is cache-friendly)
+\end{enumerate}
+
+In practice, the \texttt{DiagCoord} struct bundles row index, column offset, and length together, enabling a single cache line fetch to retrieve all three values.
+
+\section{Board Representation and Core Logic}
+
+\subsection{Bitboard Architecture}
+
+\subsubsection{Overview}
+
+The engine represents the board state using \textbf{bitboards}---compact binary representations where each bit corresponds to a board cell. For a $16 \times 16$ board, a 16-bit mask suffices for each row/column/diagonal.
+
+\begin{lstlisting}[caption={Bitboard declarations from \texttt{src/board.hpp}}]
+using Mask = std::uint16_t;            // 16-bit mask for one line
+
+Mask rows_[STONE_NB][BOARD_SIZE];      // Row occupancy [BLACK/WHITE][row]
+Mask cols_[STONE_NB][BOARD_SIZE];      // Column occupancy  
+Mask diag_[STONE_NB][2*BOARD_SIZE-1];  // Diagonal occupancy (31 diagonals)
+Mask adiag_[STONE_NB][2*BOARD_SIZE-1]; // Anti-diagonal occupancy
+\end{lstlisting}
+
+Each line stores separate masks for BLACK and WHITE stones. The combined occupancy (either color) is computed on-demand via bitwise OR: \texttt{rows\_[BLACK][r] | rows\_[WHITE][r]}.
+
+\subsubsection{Memory Layout for Threat Storage}
+
+Beyond stone occupancy, the engine maintains threat information for rapid evaluation:
+
+\begin{lstlisting}[caption={Threat storage arrays with padding from \texttt{src/board.hpp}}]
+ThreatType trows_[STONE_NB][BOARD_SIZE][BOARD_SIZE + 8];
+ThreatType tcols_[STONE_NB][BOARD_SIZE][BOARD_SIZE + 8];
+ThreatType tdiag_[STONE_NB][2 * BOARD_SIZE - 1][BOARD_SIZE + 8];
+ThreatType tadiag_[STONE_NB][2 * BOARD_SIZE - 1][BOARD_SIZE + 8];
+\end{lstlisting}
+
+\textbf{Note: The +8 Padding}. Each threat array is allocated with 8 extra bytes beyond \texttt{BOARD\_SIZE}. This padding serves a crucial safety purpose:
+
+\begin{itemize}
+    \item The \texttt{update\_line} function uses \texttt{memcpy} to write 8 bytes at a time from decoded threat data
+    \item For segments starting near the end of a line (e.g., \texttt{seg.start = 12}), writing 8 bytes would overflow a 16-element array
+    \item The padding ensures \texttt{memcpy(row + seg.start, \&low, 8)} and \texttt{memcpy(row + seg.start + 8, \&high, 8)} never causes buffer overflow or segmentation faults
+\end{itemize}
+
+This is a classic low-level optimization: accepting slightly higher memory usage to avoid bounds-checking logic in the hot path.
+
+\subsection{Bit Manipulation and Portability}
+
+The engine leverages Intel instruction set extensions for bit manipulation \cite{bmi2}. Understanding these intrinsics is essential for comprehending the code.
+
+\subsubsection{\texttt{std::countr\_zero} (Count Trailing Zeros)}
+
+Returns the number of consecutive zero bits starting from the least significant bit:
+\begin{equation*}
+    \texttt{countr\_zero}(x) = \begin{cases}
+        \text{bit width} & \text{if } x = 0 \\
+        \text{position of lowest set bit} & \text{otherwise}
+    \end{cases}
+\end{equation*}
+
+\textbf{Usage in iterating bitmasks}: The pattern \texttt{m \& (m - 1)} clears the lowest set bit. Combined with \texttt{countr\_zero}, this enables efficient iteration over all set bits:
+
+\begin{lstlisting}[caption={Bit iteration pattern from \texttt{src/board.cpp}}]
+// Iterate over all empty cells that can form a five
+for (Mask m = row_fives_[s][r] & ~occupied; m; m &= m - 1)
+    try_add(Coord{r, std::countr_zero(m)});
+\end{lstlisting}
+
+This compiles to a single \texttt{tzcnt} (or \texttt{bsf}) instruction on x86-64, executing in 1--3 cycles. Additionally, the idiom \texttt{m \& (m - 1)} is often recognized by modern compilers and emitted as the \texttt{blsr} instruction (BMI1); compiling with \texttt{-mbmi} (or a target that enables BMI1) can therefore improve performance.
+
+\subsubsection{\texttt{std::popcount} (Population Count)}
+
+Counts the number of set bits in a word:
+\begin{equation*}
+    \texttt{popcount}(x) = \sum_{i=0}^{63} \left( \frac{x}{2^i} \mod 2 \right)
+\end{equation*}
+
+\textbf{Usage in threat detection}: During initialization, \texttt{popcount} determines the ``severity'' of a threat pattern---how many stones are aligned:
+
+\begin{lstlisting}[caption={Threat severity calculation}]
+for (int j = std::max(i - 4, 0); j <= std::min(i, length - 5); ++j) {
+    if (const int c = std::popcount(toggled_mask >> j & 0x1F); 
+        c > severity) {
+        severity = c;
+        way = 1;
+    } else if (c == severity) {
+        ++way;
+    }
+}
+\end{lstlisting}
+
+The expression \texttt{toggled\_mask >> j \& 0x1F} extracts a 5-bit window, and \texttt{popcount} counts aligned stones.
+
+\subsubsection{\texttt{\_pdep\_u64} (Parallel Bit Deposit)}
+
+As demonstrated in Section~\ref{sec:pdep_threat_encoding}, this BMI2 instruction allows for high-speed scattering of bits, which is utilized to unpack threat data from the lookup tables.
+
+\paragraph{Software fallback}
+The implementation checks for the presence of the \texttt{\_\_BMI2\_\_} preprocessor macro at compile time. When BMI2 is unavailable, the code falls back to a portable function \texttt{pdep\_u64\_fallback} (implemented with a simple loop-based bit extraction) defined in \texttt{src/misc.hpp}. This software fallback is functionally equivalent to \texttt{\_pdep\_u64} but executes more slowly, allowing the engine to compile and run on non-BMI2 hardware such as Apple Silicon (M1/M2) and older x86 CPUs while sacrificing some throughput.
+
+\subsection{Move Execution: \texttt{do\_move} and \texttt{undo\_move}}
+
+\subsubsection{Step-by-Step \texttt{do\_move} Breakdown}
+
+The \texttt{do\_move} function in \texttt{src/board.cpp} performs the following operations:
+
+\begin{lstlisting}[caption={\texttt{do\_move} implementation}]
+void Board::do_move(const Coord& c) {
+    assert(!has_winner());
+    
+    const auto [row, col] = c;
+    const auto [drow, dcol, dlen] = diag_coord(c);
+    const auto [adrow, adcol, adlen] = adiag_coord(c);
+    
+    // Step 1: Subtract current position's evaluation contribution
+    update_evaluation(c, true);  // subtract = true
+    
+    // Step 2: Toggle bits in all four line orientations
+    rows_[stm_][row] |= 1ULL << col;
+    cols_[stm_][col] |= 1ULL << row;
+    diag_[stm_][drow] |= 1ULL << dcol;
+    adiag_[stm_][adrow] |= 1ULL << adcol;
+    
+    // Step 3: Recompute threats for all affected lines
+    update_threats(row, col, drow, dlen, adrow, adlen);
+    
+    // Step 4: Add new evaluation contribution
+    update_evaluation(c, false);  // subtract = false
+    
+    // Step 5: Check for five-in-a-row winner
+    update_winner_after_do_move(c);
+    
+    // Step 6: Update Zobrist hash (XOR is self-inverse)
+    key_ ^= get_zobrist_key(stm_, c);
+    
+    // Step 7: Update PlayRange and save state to history
+    PlayRange pr = history_.empty() ? PlayRange::min() : history_.back().pr;
+    pr.add_coord(c);
+    history_.emplace_back(c, pr);
+    
+    // Step 8: Switch side to move
+    stm_ = ~stm_;
+}
+\end{lstlisting}
+
+\textbf{Key Insight}: Steps 1 and 4 implement \emph{incremental evaluation}. Rather than recomputing the entire board's evaluation from scratch, the engine subtracts the old contribution of affected cells, updates the board, then adds the new contribution. This reduces evaluation from $O(N^2)$ to $O(1)$ amortized.
+
+\subsubsection{\texttt{undo\_move} Symmetry}
+
+The \texttt{undo\_move} function mirrors \texttt{do\_move} in reverse order, leveraging the XOR property of Zobrist hashing (\texttt{key \^{}= value} is its own inverse) to restore the previous hash.
+
+\subsection{PlayRange: Bounding Box Optimization}
+
+\subsubsection{Concept}
+
+The \texttt{PlayRange} struct dynamically tracks the rectangular bounding box containing all placed stones:
+
+\begin{lstlisting}[caption={PlayRange structure from \texttt{src/board.hpp}}]
+struct PlayRange {
+    std::size_t min_c, max_c, min_r, max_r;
+    
+    void add_coord(const Coord& c) {
+        constexpr std::size_t RANGE = 2;  // Expand by 2 in each direction
+        if (c.col < min_c + RANGE)
+            min_c = c.col > RANGE - 1 ? c.col - RANGE : 0;
+        if (c.col + RANGE > max_c)
+            max_c = std::min(c.col + RANGE, BOARD_SIZE - 1);
+        // ... similar for rows
+    }
+};
+\end{lstlisting}
+
+\subsubsection{Impact on Branching Factor}
+
+In early/mid game, stones cluster in the center. Without \texttt{PlayRange}, move generation would consider all 256 cells. With \texttt{PlayRange}:
+
+\begin{itemize}
+    \item After first move at $(8, 8)$: range is $[6, 10] \times [6, 10]$ = 25 cells
+    \item After 10 moves in center: range might be $[4, 12] \times [4, 12]$ = 81 cells
+\end{itemize}
+
+This reduces the effective branching factor by 3--10$\times$ in typical positions, dramatically accelerating search.
+
+\subsubsection{Policy-Based Iteration}
+
+The engine uses C++ policy-based design for flexible cell iteration:
+
+\begin{lstlisting}[caption={Policy classes for empty cell iteration}]
+struct FullBoardPolicy {
+    static constexpr std::size_t row_begin() { return 0; }
+    static constexpr std::size_t row_end() { return BOARD_SIZE; }
+    static constexpr Mask get_row_mask() { return 0xFFFF; }
+};
+
+struct PlayRangePolicy {
+    PlayRangePolicy(const PlayRange& pr) :
+        min_r_{pr.min_r}, max_r{pr.max_r},
+        row_mask_{static_cast<Mask>(
+            (0xFFFFULL >> (BOARD_SIZE - (pr.max_c - pr.min_c + 1))) 
+            << pr.min_c)} {}
+    
+    std::size_t row_begin() const { return min_r_; }
+    std::size_t row_end() const { return max_r + 1; }
+    Mask get_row_mask() const { return row_mask_; }
+};
+\end{lstlisting}
+
+The \texttt{EmptyCellsIterator<Policy>} template compiles to optimal code for each policy, avoiding runtime polymorphism overhead.
+
+\subsection{Neighborhood Heuristic}
+
+To further reduce the move generation branching factor, the engine implements a neighborhood-based heuristic in \texttt{empty\_cells\_with\_move\_ordering}. Instead of iterating every cell inside the \texttt{PlayRange}, the function constructs a boolean map that marks cells within a Chebyshev distance of 2 (radius 2) from any existing stone. During generation, only empty cells that are marked as neighbors are produced and scored. This focused generation significantly reduces the effective branching factor in the early-to-mid game compared to the simple bounding-box approach, concentrating search effort on locally relevant candidate moves.
+
+\subsection{Winner Detection: Bit Manipulation Magic}
+
+\begin{lstlisting}[caption={Five-in-a-row detection from \texttt{src/board.cpp}}]
+void Board::update_winner_after_do_move(const Coord& c) {
+    // ...
+    for (Mask mask : {rows_[stm_][row], cols_[stm_][col], 
+                      diag_[stm_][drow], adiag_[stm_][adrow]}) {
+        mask &= mask >> 1;   // Positions with 2+ consecutive
+        mask &= mask >> 2;   // Positions with 4+ consecutive
+        mask &= mask >> 1;   // Positions with 5+ consecutive
+        
+        if (mask != 0) {
+            has_winner_ = true;
+            return;
+        }
+    }
+}
+\end{lstlisting}
+
+\textbf{How it works}: Each right-shift by $k$ and AND operation keeps only positions where the original bit and the bit $k$ positions to the right are both set. After shifting by 1, 2, and 1 (total: 4 positions), only runs of 5+ consecutive bits survive. This branchless detection executes in $\sim$6 instructions.
+
+\section{Search Algorithms}
+
+\subsection{Negamax Framework}
+
+The engine's search is built on the \textbf{Negamax} formulation of minimax. In Negamax, both players maximize their score, with the key insight that:
+\begin{equation*}
+    \text{value}(\text{position}) = -\text{value}(\text{opponent's position})
+\end{equation*}
+
+This eliminates the need for separate min/max logic. The recursive call returns \texttt{-pvs(board, depth-1, -beta, -alpha, ...)}, where the sign flip and swapped bounds implement the adversarial nature of the game.
+
+\subsection{Principal Variation Search (PVS)}
+
+\subsubsection{Algorithm Description}
+
+Principal Variation Search is an enhancement of Alpha-Beta pruning that exploits \textbf{move ordering} \cite{pvs1983}. The key observation: if moves are well-ordered, the first move at each node is likely the best (the ``principal variation''). PVS tests this assumption with a cheap \textbf{null-window search}.
+
+After searching the first move with the full $[\alpha, \beta]$ window, subsequent moves are searched with a \textbf{null window} $[\alpha, \alpha+1]$. If a move proves better than expected (fails high), a full re-search confirms the result.
+
+\begin{algorithm}[H]
+\caption{Principal Variation Search (Negamax formulation)}
+\begin{algorithmic}[1]
+\Function{PVS}{$board, depth, \alpha, \beta, isPV$}
+    \If{$depth = 0$ \textbf{or} terminal state}
+        \State \Return $\textsc{Evaluate}(board)$
+    \EndIf
+    \State $maxEval \gets -\infty$
+    \State $firstMove \gets \textsc{True}$
+    \ForAll{$move \in \textsc{OrderedMoves}(board)$}
+        \State \textsc{DoMove}$(board, move)$
+        \If{$firstMove$}
+            \State $eval \gets -\textsc{PVS}(board, depth-1, -\beta, -\alpha, isPV)$
+        \Else
+            \State \Comment{Null-window search}
+            \State $eval \gets -\textsc{PVS}(board, depth-1, -\alpha-1, -\alpha, \textsc{False})$
+            \If{$eval > \alpha$ \textbf{and} $eval < \beta$}
+                \State \Comment{Re-search with full window}
+                \State $eval \gets -\textsc{PVS}(board, depth-1, -\beta, -\alpha, \textsc{True})$
+            \EndIf
+        \EndIf
+        \State \textsc{UndoMove}$(board, move)$
+        \State $maxEval \gets \max(maxEval, eval)$
+        \State $\alpha \gets \max(\alpha, eval)$
+        \If{$\alpha \geq \beta$}
+            \State \textbf{break} \Comment{Beta cutoff}
+        \EndIf
+        \State $firstMove \gets \textsc{False}$
+    \EndFor
+    \State \Return $maxEval$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\subsubsection{Implementation in \texttt{src/engine.cpp}}
+
+\begin{lstlisting}[caption={PVS null-window search logic}]
+auto search_move = [&](const Coord& move, const bool first_move) -> bool {
+    board.do_move(move);
+    Eval eval;
+    
+    if (first_move || !is_pv)
+        eval = -pvs(board, tt, depth - 1, -beta, -alpha, is_pv, stop_flag, td);
+    else {
+        // Null-window search
+        eval = -pvs(board, tt, depth - 1, -alpha - 1, -alpha, false, stop_flag, td);
+        // Re-search if fails high within [alpha, beta]
+        if (!stop_flag.load(std::memory_order_relaxed) && eval > alpha && eval < beta)
+            eval = -pvs(board, tt, depth - 1, -beta, -alpha, true, stop_flag, td);
+    }
+    board.undo_move();
+    // ...
+};
+\end{lstlisting}
+
+\subsubsection{Enhancements}
+
+The implementation includes several critical enhancements beyond basic PVS:
+
+\begin{enumerate}
+    \item \textbf{Transposition Table Probing}: Before search, check if position was previously evaluated at sufficient depth
+    \item \textbf{Immediate Win Detection}: Before recursion, check for winning moves to return instantly
+    \item \textbf{VCF Integration}: Invoke tactical search to detect forced wins/losses
+    \item \textbf{Move Ordering}: Prioritize TT best move, forcing moves, then heuristically scored moves
+    \item \textbf{Forced Move Detection}: When only blocking moves exist, search only those moves
+\end{enumerate}
+
+\subsection{Victory by Continuous Four (VCF) Search}
+
+\subsubsection{Concept: A Specialized ``Mate Solver''}
+
+VCF search is a specialized algorithm that searches exclusively for \textbf{forcing sequences}---continuous four-in-a-row threats that the opponent must block immediately. This is analogous to ``mate-in-N'' search in chess engines.
+
+Unlike the main PVS search which evaluates all reasonable moves, VCF considers only:
+\begin{itemize}
+    \item \textbf{For the attacker}: Moves that create four-in-a-row threats (forcing moves)
+    \item \textbf{For the defender}: Moves that block the attacker's immediate threats
+\end{itemize}
+
+This dramatic reduction in branching factor allows VCF to search much deeper than main search, finding tactical wins that would be beyond the horizon of heuristic evaluation.
+
+\subsubsection{Iterative Deepening Nature}
+
+VCF search is invoked with a depth limit proportional to main search depth:
+
+\begin{lstlisting}[caption={VCF integration in main PVS search}]
+// Check for VCF win for side to move
+if (Eval vcf_result = vcf_search(board, std::min(depth * 2, 10), 
+                                  stm, stop_flag, td); vcf_result > 0)
+    return vcf_result;
+
+// Check if opponent has VCF threat (we're losing)
+if (Eval opp_vcf = vcf_search(board, std::min(depth * 2, 10), 
+                               ~stm, stop_flag, td); opp_vcf > 0)
+    return -opp_vcf + 100;  // Penalized but not instant loss
+\end{lstlisting}
+
+The \texttt{std::min(depth * 2, 10)} bounds VCF depth to avoid excessive tactical search while ensuring critical forcing sequences are found.
+
+\subsubsection{Algorithm Details}
+
+\begin{algorithm}[H]
+\caption{VCF Search}
+\begin{algorithmic}[1]
+\Function{VCFSearch}{$board, depth, attacker$}
+    \If{$board$ has winner}
+        \State \Return $\pm$\textsc{WinScore} based on winner
+    \EndIf
+    \If{$depth \leq 0$}
+        \State \Return $0$ \Comment{No forced win found within depth}
+    \EndIf
+    \If{current player $=$ attacker}
+        \If{attacker can win immediately (five or open-four)}
+            \State \Return \textsc{WinScore}
+        \EndIf
+        \If{defender has immediate win threat}
+            \State \Return $0$ \Comment{Attacker cannot continue forcing}
+        \EndIf
+        \ForAll{$move \in \textsc{ForcingMoves}(attacker)$}
+            \State \textsc{DoMove}$(board, move)$
+            \State $eval \gets \textsc{VCFSearch}(board, depth-1, attacker)$
+            \State \textsc{UndoMove}$(board, move)$
+            \If{$eval > 0$}
+                \State \Return $eval$ \Comment{Found winning line}
+            \EndIf
+        \EndFor
+        \State \Return $0$ \Comment{No forcing sequence wins}
+    \Else \Comment{Defender's turn}
+        \If{attacker can win immediately}
+            \State \Return \textsc{WinScore} \Comment{Attacker wins next}
+        \EndIf
+        \State $blocks \gets \textsc{GetBlockingMoves}(attacker)$
+        \If{$|blocks| > 1$ and all lead to attacker win}
+            \State \Return \textsc{WinScore} \Comment{Unstoppable}
+        \EndIf
+        \ForAll{$block \in blocks$}
+            \State \textsc{DoMove}$(board, block)$
+            \State $eval \gets \textsc{VCFSearch}(board, depth-1, attacker)$
+            \State \textsc{UndoMove}$(board, block)$
+            \If{$eval \leq 0$}
+                \State \Return $0$ \Comment{Defense exists}
+            \EndIf
+        \EndFor
+        \State \Return \textsc{WinScore} \Comment{All defenses fail}
+    \EndIf
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\subsubsection{Why VCF Matters}
+
+Consider a position where Black has multiple ``broken threes'' (e.g., \texttt{.XX.X.} patterns). The static evaluation might score this as only moderately good. However, VCF search can discover that Black can force a win by creating a four, forcing a block, then creating another four that cannot be simultaneously blocked---a forced win invisible to depth-limited main search.
+
+\subsection{Lazy SMP: Parallel Search Philosophy}
+
+\subsubsection{The Philosophy of Lazy SMP}
+
+Traditional parallel search algorithms like YBWC (Young Brothers Wait Concept) involve complex work-sharing: threads coordinate to split the search tree at split points, with elaborate synchronization for partial results.
+
+\textbf{Lazy SMP} \cite{lazysmp2013} takes a radically different approach: threads search the \emph{same} position \emph{independently}, sharing \emph{only} the transposition table. When one thread finds a strong move, it writes to the TT; other threads read this entry and improve their own search.
+
+\begin{table}[H]
+\centering
+\caption{Lazy SMP vs. Traditional Work-Sharing}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Aspect} & \textbf{Lazy SMP} & \textbf{Work-Sharing (YBWC)} \\
+\midrule
+Synchronization & TT only & Split points + TT \\
+Code Complexity & Low & High \\
+Redundant Work & Yes & Minimal \\
+Scalability & Excellent to $\sim$64 cores & Good \\
+Implementation & Trivial & Complex \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Why Lazy SMP Works}
+
+Despite redundant computation, Lazy SMP achieves near-linear scaling because:
+\begin{enumerate}
+    \item TT sharing provides \emph{implicit} work distribution---threads that ``fall behind'' benefit from TT entries written by faster threads
+    \item Different threads explore slightly different subtrees due to TT probing order effects
+    \item Modern CPUs have ample compute power; TT bandwidth (not CPU) becomes the bottleneck only at very high core counts
+\end{enumerate}
+
+\subsubsection{Implementation}
+
+\begin{lstlisting}[caption={Lazy SMP search dispatch from \texttt{src/engine.cpp}}]
+Coord Engine::search(const Board& board, const int max_depth) {
+    stop_flag_.store(false, std::memory_order_relaxed);
+    reset_node_count();
+    results_.clear();
+    tt_.new_search();
+    
+    if (const std::size_t num_threads = threads_.size(); num_threads == 0)
+        worker_search(board, max_depth, 0);
+    else {
+        for (std::size_t i = 0; i < num_threads; ++i) {
+            threads_.assign_job(i, [this, board, max_depth, i] {
+                worker_search(board, max_depth, static_cast<int>(i));
+            });
+        }
+        threads_.wait_for_all();
+    }
+    return get_best_move();
+}
+\end{lstlisting}
+
+Each thread receives a copy of the \texttt{Board} but shares the \texttt{TranspositionTable} and \texttt{stop\_flag\_}.
+
+\subsection{Node Counting and Stop Flag Optimization}
+
+\subsubsection{The Polling Problem}
+
+The engine must support time-limited search with graceful interruption. A na\"ive approach checks an atomic \texttt{stop\_flag} at every node:
+
+\begin{lstlisting}[caption={Na\"ive stop check (DO NOT USE)}]
+// Every single node - destroys performance!
+if (stop_flag.load(std::memory_order_relaxed))
+    return 0;
+\end{lstlisting}
+
+This approach causes severe performance degradation due to cache coherence traffic: every \texttt{load} from an atomic variable requires the CPU to check if another core has modified the value.
+
+\subsubsection{POLL\_NODES\_MASK Solution}
+
+The engine uses a bitmask to check the stop flag only periodically:
+
+\begin{lstlisting}[caption={Efficient polling from \texttt{src/engine.hpp}}]
+inline constexpr std::uint64_t POLL_NODES_MASK = 0xFFF;  // Check every 4096 nodes
+
+// In pvs() and vcf_search()
+++td.ab_nodes;
+if ((td.ab_nodes & POLL_NODES_MASK) == 0) {
+    if (stop_flag.load(std::memory_order_relaxed))
+        return 0;
+}
+\end{lstlisting}
+
+With \texttt{POLL\_NODES\_MASK = 0xFFF} (4095), the stop flag is checked every 4096 nodes---approximately every $\sim$1ms at typical search speeds. This balances responsiveness (sub-5ms stop latency) with throughput (99.98\% of nodes skip the atomic load).
+
+\section{Transposition Table and Memory Optimizations}
+
+\subsection{Zobrist Hashing}
+
+\subsubsection{Mathematical Foundation}
+
+Zobrist hashing provides an efficient method to generate unique hash keys for board positions \cite{zobrist1970}. The key is computed as the XOR of pre-generated random numbers corresponding to each piece-square combination:
+
+\begin{equation*}
+    \text{key} = \bigoplus_{(s, r, c) \in \text{stones}} Z[s][r][c]
+\end{equation*}
+
+where $s \in \{\text{BLACK}, \text{WHITE}\}$ is the stone color, and $(r, c)$ are coordinates.
+
+\subsubsection{Compile-Time Random Number Generation}
+
+The random numbers are generated at \textbf{compile time} using a \texttt{consteval} function, ensuring zero runtime initialization cost:
+
+\begin{lstlisting}[caption={Compile-time Zobrist key generation from \texttt{src/zobrist.hpp}}]
+constexpr auto ZOBRIST_PIECE_COORDS = []() consteval {
+    constexpr std::uint64_t seed = 42;
+    std::array<Key, STONE_NB * BOARD_SIZE * BOARD_SIZE> table{};
+    SplitMix64Rng rng{seed};
+    
+    for (auto& key : table)
+        key = rng();
+    
+    return table;
+}();
+\end{lstlisting}
+
+The \texttt{SplitMix64} PRNG (defined in \texttt{src/misc.hpp}) is chosen for its simplicity and \texttt{constexpr} compatibility.
+
+\subsubsection{Incremental Update Property}
+
+Due to XOR's self-inverse property ($a \oplus a = 0$), hash updates are trivial:
+
+\begin{lstlisting}[caption={Incremental Zobrist update}]
+// Making a move (and unmaking - same operation!)
+key_ ^= get_zobrist_key(stm_, coord);
+\end{lstlisting}
+
+\subsubsection{Visual Representation of Zobrist Hashing}
+
+The following diagram illustrates how Zobrist hashing combines random bitstrings via XOR to produce a unique key for a board position:
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.90\textwidth]{zobrist.png}
+\caption{Visual representation of Zobrist Hashing: XORing random bitstrings to represent board states.}
+\label{fig:zobrist_hashing}
+\end{figure}
+
+The key insight is that each stone placement (or removal) is associated with a unique 64-bit random number from the pre-computed table. By XORing these numbers, the order of moves is irrelevant---only the final board configuration matters. This property makes incremental updates trivial and enables rapid position identification.
+
+\subsection{Transposition Table: Lock-Free Design}
+
+\subsubsection{Entry Structure and 64-Bit Atomicity}
+
+The transposition table stores search results for position reuse. The critical design goal: \textbf{lock-free concurrent access} from multiple search threads.
+
+\begin{lstlisting}[caption={TT entry bit-packing from \texttt{src/tptable.hpp}}]
+struct TTData {
+    Key key : 16;                    // Lower 16 bits of Zobrist key
+    std::size_t best_move_row : 4;   // Row of best move (0-15)
+    std::size_t best_move_col : 4;   // Column of best move (0-15)
+    int generation : 5;              // Search generation (0-31)
+    bool is_pv : 1;                  // PV node flag
+    Bound bound : 2;                 // EXACT/LOWER/UPPER bound type
+    int depth : 8;                   // Search depth
+    Eval eval : 24;                  // Position evaluation
+};
+// Total: 16+4+4+5+1+2+8+24 = 64 bits exactly
+
+union TTEntry {
+    TTData data;
+    std::uint64_t raw;
+};
+\end{lstlisting}
+
+\subsubsection{Why 64-Bit Matters}
+
+Modern x86-64 CPUs guarantee that \textbf{aligned 64-bit loads and stores are atomic}---they cannot ``tear'' (read partial old/new values). By packing all TT data into exactly 64 bits:
+
+\begin{itemize}
+    \item Reads and writes are inherently atomic without locks
+    \item \texttt{std::memory\_order\_relaxed} provides minimal overhead
+    \item No mutex contention between threads
+\end{itemize}
+
+\begin{lstlisting}[caption={Lock-free TT access from \texttt{src/tptable.cpp}}]
+bool TranspositionTable::probe(const Key key, TTData& data) const {
+    const std::size_t idx = index(key);
+    // Atomic 64-bit load - no lock needed
+    const TTEntry entry{table_[idx].load(std::memory_order_relaxed)};
+    
+    if (!entry.data.is_valid() || entry.data.key != (key & 0xFFFF))
+        return false;
+    
+    data = entry.data;
+    return true;
+}
+
+void TranspositionTable::store(...) const {
+    // ... replacement logic ...
+    // Atomic 64-bit store - no lock needed
+    table_[idx].store(new_entry.raw, std::memory_order_relaxed);
+}
+\end{lstlisting}
+
+\subsubsection{Replacement Strategy}
+
+The TT uses a generation-aware replacement scheme:
+
+\begin{lstlisting}[caption={Replacement decision logic}]
+const bool should_replace = 
+    !old_entry.data.is_valid() ||              // Empty slot
+    (old_entry.data.generation != gen_ &&      // Old generation
+     new_entry.data.generation == gen_) ||     
+    depth >= old_entry.data.depth ||           // Higher depth
+    (bound == BOUND_EXACT &&                   // Exact bound preferred
+     old_entry.data.bound != BOUND_EXACT);
+\end{lstlisting}
+
+The 5-bit generation counter (wrapping at 32) ensures entries from previous searches are eventually replaced.
+
+\subsection{FastRange Indexing with \texttt{mul\_hi64}}
+
+\subsubsection{The Problem with Modulo}
+
+The standard approach to map a hash to a table index uses modulo:
+\begin{equation*}
+    \text{index} = \text{hash} \mod \text{table\_size}
+\end{equation*}
+
+However, the integer division/modulo operation has \textbf{high latency} (20--80 cycles on modern CPUs) and poor throughput. Forcing the transposition table size to be a power of two allows replacing the costly modulo with a simple bitmask (index = hash \& (size - 1)), reducing latency at the cost of less flexible table sizing.
+
+\subsubsection{FastRange Solution}
+
+The \textbf{FastRange} \cite{fastrange} technique uses multiplication instead:
+\begin{equation*}
+    \text{index} = \lfloor \text{hash} \times \text{table\_size} / 2^{64} \rfloor = \text{mul\_hi64}(\text{hash}, \text{table\_size})
+\end{equation*}
+
+This computes the \emph{high 64 bits} of a 128-bit product, effectively performing: $\text{hash} \times \text{size} \gg 64$.
+
+\begin{lstlisting}[caption={\texttt{mul\_hi64} implementation from \texttt{src/misc.hpp}}]
+constexpr std::uint64_t mul_hi64(std::uint64_t a, std::uint64_t b) {
+#if defined(__SIZEOF_INT128__)
+    // GCC, Clang: native 128-bit multiply
+    __uint128_t result = static_cast<__uint128_t>(a) * 
+                         static_cast<__uint128_t>(b);
+    return static_cast<std::uint64_t>(result >> 64);
+#elif defined(_MSC_VER)
+    // MSVC: intrinsic
+    unsigned __int64 high;
+    _umul128(a, b, &high);
+    return high;
+#else
+    // Fallback: manual 64-bit multiply
+    // ... (see full implementation)
+#endif
+}
+\end{lstlisting}
+
+\textbf{Performance}: \texttt{mul\_hi64} executes in $\sim$4 cycles (single \texttt{mulx} instruction on x86-64), compared to 20+ cycles for modulo. At millions of TT probes per second, this saves significant CPU time.
+
+The current implementation in \texttt{src/tptable.hpp} uses \texttt{mul\_hi64} from \texttt{src/misc.hpp} to compute table indices efficiently.
+
+\subsection{Huge Pages for TLB Efficiency}
+
+\subsubsection{The TLB Miss Problem}
+
+The transposition table is typically 64--256 MB. When accessing random positions (as hash tables do), each access may touch a different 4 KB memory page, requiring a \textbf{Translation Lookaside Buffer (TLB)} lookup.
+
+The TLB caches page table entries:
+\begin{itemize}
+    \item L1 TLB: $\sim$64 entries $\rightarrow$ covers 256 KB with 4 KB pages
+    \item L2 TLB: $\sim$1500 entries $\rightarrow$ covers 6 MB with 4 KB pages
+\end{itemize}
+
+A 256 MB TT with random access will experience \textbf{constant TLB misses} ($\sim$50--100 cycle penalty each).
+
+\subsubsection{Huge Pages Solution}
+
+Linux supports \textbf{Huge Pages} (2 MB instead of 4 KB). With 2 MB pages:
+\begin{itemize}
+    \item L1 TLB: 64 entries $\rightarrow$ covers 128 MB
+    \item L2 TLB: 1500 entries $\rightarrow$ covers 3 GB
+\end{itemize}
+
+\begin{lstlisting}[caption={Huge page allocation from \texttt{src/memory.cpp}}]
+void* allocate_huge_pages(const std::size_t size) {
+#ifdef HAS_SYS_MMAN_H
+    // Try explicit huge pages first
+    void* addr = mmap(nullptr, size,
+                      PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB,
+                      -1, 0);
+    if (addr != MAP_FAILED)
+        return addr;
+        
+    // Fallback: transparent huge pages
+    addr = mmap(nullptr, size,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS,
+                -1, 0);
+    if (addr != MAP_FAILED) {
+        madvise(addr, size, MADV_HUGEPAGE);
+#ifdef MADV_POPULATE_WRITE
+        madvise(addr, size, MADV_POPULATE_WRITE);  // Pre-fault pages
+#endif
+        return addr;
+    }
+#endif
+    return nullptr;
+}
+\end{lstlisting}
+
+The \texttt{MADV\_POPULATE\_WRITE} hint (Linux 5.14+) pre-faults all pages, avoiding page fault latency during search.
+
+\section{Custom Data Structures}
+
+\subsection{Thread Pool Architecture}
+
+\subsubsection{Design Goals}
+
+The thread pool provides reusable worker threads that avoid the overhead of thread creation/destruction for each search:
+
+\begin{lstlisting}[caption={Thread pool structure from \texttt{src/thread.hpp}}]
+class Thread {
+    std::thread thread_;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::function<void()> job_;
+    bool running_, busy_;
+    
+    void loop();  // Worker thread main loop
+public:
+    void start();
+    void stop();
+    void assign_job(std::function<void()> job);
+    void wait();
+};
+
+class ThreadPool {
+    std::vector<std::unique_ptr<Thread>> threads_;
+public:
+    void resize(std::size_t new_size);
+    void assign_job(std::size_t idx, std::function<void()> job) const;
+    void wait_for_all() const;
+    [[nodiscard]] std::size_t size() const;
+};
+\end{lstlisting}
+
+\subsubsection{Cache-Line-Aligned Thread Data}
+
+Each worker thread maintains its own statistics to avoid false sharing:
+
+\begin{lstlisting}[caption={Cache-aligned ThreadData from \texttt{src/engine.hpp}}]
+inline constexpr std::size_t CACHE_LINE_SIZE = 64;
+
+struct alignas(CACHE_LINE_SIZE) ThreadData {
+    std::uint64_t ab_nodes;   // Alpha-beta nodes searched
+    std::uint64_t tt_hits;    // Transposition table hits
+    std::uint64_t vcf_nodes;  // VCF search nodes
+    
+    // Padding to fill cache line
+    static constexpr std::size_t DATA_SIZE = 3 * sizeof(std::uint64_t);
+    static constexpr std::size_t PADDING_SIZE = 
+        CACHE_LINE_SIZE - DATA_SIZE % CACHE_LINE_SIZE;
+    std::array<char, PADDING_SIZE> padding_{};
+};
+static_assert(sizeof(ThreadData) % CACHE_LINE_SIZE == 0);
+\end{lstlisting}
+
+\textbf{Why 64-Byte Alignment?} CPU caches operate on 64-byte \textbf{cache lines}. If two threads' data structures share a cache line, writes by one thread invalidate the other's cache---\textbf{false sharing}. By ensuring each \texttt{ThreadData} occupies exactly one cache line, we eliminate this pathological performance degradation.
+
+\subsection{The \texttt{inplace\_vector} Container}
+
+\subsubsection{The Problem with \texttt{std::vector}}
+
+During search, the engine generates move lists at every node. With millions of nodes per second:
+
+\begin{itemize}
+    \item Each \texttt{std::vector} call requires \texttt{malloc}/\texttt{free}
+    \item Memory allocator acquires global locks $\rightarrow$ thread contention
+    \item Heap-allocated data has poor cache locality
+    \item Allocation latency is unpredictable (fragmentation, syscalls)
+\end{itemize}
+
+\subsubsection{Solution: Stack-Based Storage}
+
+\texttt{inplace\_vector<T, N>} stores up to $N$ elements \textbf{inline within the object itself}---on the stack rather than the heap:
+
+\begin{lstlisting}[caption={Storage selection from \texttt{include/ryehl/inplace\_vector.hpp}}]
+template <typename T, std::size_t N>
+using storage_selector = std::conditional_t<
+    N == 0,
+    empty<T>,                       // Zero-size: no storage
+    std::conditional_t<
+        std::is_trivial_v<T>,
+        trivial<T, N>,              // Trivial types: std::array<T, N>
+        non_trivial<T, N>           // Non-trivial: aligned byte storage
+    >
+>;
+\end{lstlisting}
+
+For trivial types (like \texttt{Coord}), storage is simply \texttt{std::array<T, N>}. For non-trivial types, raw byte storage with manual placement-new avoids default construction overhead.
+
+\subsubsection{Memory Layout Comparison}
+
+The following diagram compares the memory layouts of \texttt{std::vector} (heap-based) and \texttt{inplace\_vector} (stack-based):
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.90\textwidth]{heap_vs_stack.png}
+\caption{Memory layout comparison: \texttt{std::vector} (Heap allocation) vs \texttt{InplaceVector} (Stack allocation/Contiguous memory).}
+\label{fig:inplace_vector}
+\end{figure}
+
+With \texttt{std::vector}, the vector object on the stack contains only a pointer to heap-allocated data. This causes a two-level indirection: first dereferencing the pointer from the stack, then accessing the heap. In contrast, \texttt{inplace\_vector} stores all elements directly on the stack, providing single-step access and superior cache locality.
+
+\subsubsection{STL-Compatible Interface}
+
+\begin{lstlisting}[caption={\texttt{inplace\_vector} interface}]
+template <typename T, std::size_t N>
+class inplace_vector : private storage_selector<T, N> {
+public:
+    using value_type = T;
+    using iterator = T*;
+    // ... standard container typedefs
+    
+    constexpr T& operator[](std::size_t i);
+    constexpr void push_back(const T& value);
+    constexpr void emplace_back(Args&&... args);
+    constexpr iterator begin();
+    constexpr iterator end();
+    constexpr std::size_t size() const;
+    constexpr void clear();
+    // ... full STL interface
+};
+\end{lstlisting}
+
+\subsubsection{Usage in Engine}
+
+\begin{lstlisting}[caption={CoordList definition from \texttt{src/types.hpp}}]
+using CoordList = InplaceVector<Coord, BOARD_SIZE * BOARD_SIZE>;
+// Max 256 moves * 16 bytes/Coord = 4 KB on stack
+\end{lstlisting}
+
+A 4 KB stack allocation fits comfortably within the CPU's L1 data cache (typically 32--48 KB), ensuring move list iteration is blazingly fast.
+
+\subsection{Evaluation Function}
+
+The static evaluation function combines pattern-based threat detection with positional heuristics. This subsection details the mathematical formulation of how individual cells and the entire board are evaluated.
+
+\subsubsection{Threat Type Evaluation Table}
+
+Each threat pattern is assigned a numerical value according to its strategic importance:
+
+\begin{lstlisting}[caption={Threat type evaluation values from \texttt{src/types.hpp}}]
+constexpr Eval EVAL[THREAT_NB] = {
+    0,
+    3, 6, 11, 19, 34,          // ONE: simple, broken_simple, broken, broken_open, open
+    61, 110, 198, 357,         // TWO: simple, broken_simple, broken_open, open
+    643, 1157, 2082,           // THREE: simple, broken, open
+    3748, 6747,                // FOUR: simple, open
+    12144                      // FIVE
+};
+\end{lstlisting}
+
+The \texttt{EVAL} array maps each \texttt{ThreatType} enumeration value to a numerical score, increasing monotonically with threat severity.
+
+\subsubsection{Cell Evaluation Formula}
+
+For any given empty cell $c$ and player $s$, the engine computes a score that represents the strategic value of placing a stone at $c$. The key insight is that a single move can create threats along \emph{multiple directions} (horizontal, vertical, diagonal, and anti-diagonal).
+
+\textbf{Threat Pattern Identification:} The engine identifies the two \emph{strongest} threat types that would result from placing a stone at cell $c$ for player $s$:
+\begin{equation*}
+    t_1(s, c) = \max_{\text{direction} \in \{\text{H, V, D, AD}\}} \{\text{ThreatType at } c \text{ from direction}\}
+\end{equation*}
+\begin{equation*}
+    t_2(s, c) = \text{second-best threat from the remaining directions}
+\end{equation*}
+
+\textbf{Cell Evaluation Score:} The total score for cell $c$ for player $s$ is computed using a non-linear combination that prioritizes \emph{multiple simultaneous threats}:
+
+\begin{equation}
+    \texttt{evaluate\_at}(s, c) = 1.5 \cdot \texttt{EVAL}[t_1] + \texttt{EVAL}[t_2]
+\end{equation}
+
+where $\texttt{EVAL}[t]$ is the threat value from the table above.
+
+\textbf{Rationale for Non-Linear Weighting:} The formula gives primary weight (×1.5) to the strongest threat and full weight to the second-strongest threat. This weighting specifically targets \textbf{branching points}---moves that create simultaneous threats (e.g., a ``Double Three'' pattern where two different threats can be pursued on the next move). By amplifying the first threat while maintaining significant weight for the second threat, the engine prioritizes moves that force the opponent to make difficult defensive decisions. A single dominant threat is valuable, but having two simultaneous threats is significantly more valuable because they cannot be simultaneously blocked---the opponent must choose which to defend, creating winning opportunities on the next move.
+
+\subsubsection{Total Board Evaluation}
+
+The \textbf{Static Evaluation} of an entire board position represents the cumulative strategic advantage of the current player compared to the opponent. It is computed as:
+
+\begin{equation*}
+    \texttt{StaticEval}(\text{board}) = \sum_{c \in \text{empty cells}} \left[ \texttt{evaluate\_at}(\text{side-to-move}, c) - \texttt{evaluate\_at}(\text{opponent}, c) \right]
+\end{equation*}
+
+In words: for each empty cell, compute its value for the side to move and subtract its value for the opponent. The sum of all such differences across the entire board gives the total evaluation.
+
+This formulation naturally captures:
+\begin{itemize}
+    \item \textbf{Offensive Potential}: Empty cells that create strong threats for the current player contribute positively.
+    \item \textbf{Defensive Urgency}: Empty cells that create strong threats for the opponent are implicitly penalized (negative contribution in the difference).
+    \item \textbf{Complex Positional Balance}: The difference naturally weights offensive and defensive considerations --- a cell that creates a strong threat for one player while blocking the opponent's threat is valued appropriately.
+\end{itemize}
+
+\subsubsection{Move Scoring with Offense/Defense Balance}
+
+During move generation and ordering, the engine applies an additional weighting scheme to candidates moves:
+
+\begin{lstlisting}[caption={Move scoring with offense/defense balance}]
+const Eval offense = evaluate_at(stm_, c);
+const Eval defense = evaluate_at(~stm_, c);
+scored_list.emplace_back(c, offense + defense + defense / 5);
+\end{lstlisting}
+
+Here, \texttt{stm\_} is the side to move, and \texttt{\textasciitilde stm\_} is the opponent. The move score combines:
+\begin{itemize}
+    \item \texttt{offense}: The value created for the current player (offensive potential)
+    \item \texttt{defense}: The value created for the opponent (blocking importance)
+    \item \texttt{defense / 5}: A small additional bonus (20\% of defense value) to slightly bias toward defensive moves
+\end{itemize}
+
+The slight defensive bias (extra \texttt{defense/5}) ensures blocking opponent threats is appropriately valued during move ordering. A move that simultaneously creates strong threats and blocks dangerous opponent threats receives a higher score, leading to better pruning efficiency in the search tree.
+
+\section{Experiments and Evaluation}
+
+\subsection{Experimental Setup}
+
+All experiments were conducted on the following hardware and software configuration:
+
+\begin{table}[H]
+\centering
+\caption{Experimental Environment}
+\begin{tabular}{ll}
+\toprule
+\textbf{Component} & \textbf{Specification} \\
+\midrule
+CPU & AMD Ryzen 7 7735HS \\
+RAM & 16 GB DDR5 \\
+OS & Arch Linux x86\_64 \\
+Compiler & GCC 15.1 with \texttt{-O3 -mavx2 -mbmi -mbmi2 -mpopcnt} \\
+C++ Standard & C++20 \\
+TT Size & 64 MB (default) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+To ensure consistent and reproducible performance measurements, the system was tuned using the \texttt{pyperf system tune} command \cite{pyperf}, which applies performance tuning optimizations such as disabling CPU frequency scaling, reducing interrupt noise, and isolating CPU cores. This helps minimize variance in benchmark results and provides a more stable baseline for engine evaluation.
+
+\subsection{Metric 1: Nodes Per Second (NPS)}
+
+\subsubsection{Methodology}
+
+We measure the search throughput in nodes per second (NPS) to evaluate the efficiency of the engine. This metric reflects the combined effect of move generation speed, evaluation efficiency, and memory management overhead.
+
+\begin{table}[H]
+\centering
+\caption{Nodes Per Second: Single-threaded vs. Multi-threaded (Lazy SMP)}
+\label{tab:nps}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Configuration} & \textbf{NPS (\(\mathbf{\times 10^6}\))} & \textbf{Speedup} & \textbf{Efficiency} \\
+\midrule
+1 Thread & 0.574 & \(1.00\times\) & 100.0\% \\
+2 Threads & 1.027 & \(1.79\times\) & 89.5\% \\
+4 Threads & 1.902 & \(3.31\times\) & 82.8\% \\
+8 Threads & 3.430 & \(5.98\times\) & 74.7\% \\
+16 Threads & 4.231 & \(7.37\times\) & 46.1\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\textwidth]{thread_nps.png}
+\caption{Scaling of Nodes Per Second with thread count under Lazy SMP}
+\label{fig:nps_scaling}
+\end{figure}
+
+\subsection{Metric 2: Search Depth Efficiency}
+
+\subsubsection{Methodology}
+
+We compare the maximum search depth achieved within a fixed time limit (5 seconds) for different algorithm configurations. This demonstrates the effectiveness of our pruning optimizations.
+
+\begin{table}[H]
+\centering
+\caption{Search Depth Comparison (5-second time limit, standard opening position)}
+\label{tab:depth}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Algorithm} & \textbf{Avg. Depth} & \textbf{Max Depth} & \textbf{NPS (\(\mathbf{\times 10^6}\))} \\
+\midrule
+Pure Alpha-Beta & 2.92 & 4 & 2.99 \\
+Alpha-Beta + Move Ordering & 3.94 & 6 & 2.76 \\
+Alpha-Beta + MO + TT & 4.56 & 7 & 2.77 \\
+PVS + TT & 4.63 & 7 & 2.75 \\
+PVS + TT + VCF & 6.69 & 9 & 3.80 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Results and Analysis}
+
+\subsection{Performance Analysis}
+
+As shown in Table~\ref{tab:nps}, the engine demonstrates strong single-threaded performance at 574,000 nodes per second due to:
+\begin{itemize}
+    \item \textbf{Zero-allocation move generation}: The \texttt{inplace\_vector} container keeps all move lists on the stack, eliminating heap allocation overhead
+    \item \textbf{SIMD instructions}: \texttt{\_pdep\_u64}, \texttt{countr\_zero}, and \texttt{popcount} provide hardware-accelerated bit manipulation
+    \item \textbf{Cache-friendly data layout}: Bitboards and threat tables fit within L2/L3 cache
+\end{itemize}
+
+Figure~\ref{fig:nps_scaling} illustrates the scaling of NPS with increasing thread count. The Lazy SMP approach demonstrates near-linear scaling up to 8 threads, achieving a speedup of \(5.98\times\) with 74.7\% efficiency. This strong scaling validates the effectiveness of the lock-free transposition table design and cache-line-aligned thread data structures.
+
+However, at 16 threads, scaling efficiency drops significantly to 46.1\% (speedup of only \(7.37\times\)), indicating a bottleneck. This degradation is primarily attributed to \textbf{transposition table bandwidth saturation}---multiple threads contend heavily for TT entries, and cache coherence traffic increases substantially. The 64-bit atomic operations, while lock-free, still serialize at the memory controller level when many cores simultaneously access the same cache lines. This suggests that for systems with high core counts, larger TT sizes or alternative TT partitioning strategies may be necessary to maintain scaling efficiency.
+
+\subsection{Search Quality Analysis}
+
+Table~\ref{tab:depth} reveals the progressive impact of algorithmic enhancements on search depth within a fixed 5-second time budget. Pure Alpha-Beta achieves an average depth of 2.92 (maximum 4), establishing the baseline. The addition of move ordering provides the first major improvement, jumping to an average depth of 3.94 (maximum 6)---a 35\% increase in average depth. This demonstrates that presenting better moves earlier significantly improves cutoff rates, allowing the search to prune more branches efficiently.
+
+Adding a transposition table (Alpha-Beta + MO + TT) further increases average depth to 4.56 (maximum 7), representing a 16\% improvement over move ordering alone. The TT provides two key benefits: (1) previously searched positions return immediately without re-search, and (2) the best move from previous iterations guides move ordering in subsequent searches.
+
+Interestingly, the transition from Alpha-Beta to Principal Variation Search (PVS + TT) yields only a modest improvement to 4.63 average depth. This suggests that with good move ordering already in place, the null-window search optimization of PVS provides diminishing returns in this domain---likely because Gomoku's high branching factor means many nodes must be fully searched regardless.
+
+\textbf{The most dramatic improvement comes from VCF integration}: PVS + TT + VCF achieves an average depth of 6.69 (maximum 9), representing a 44\% increase over PVS + TT. This massive leap occurs because VCF search efficiently explores narrow forcing lines (sequences of threats and defenses) that would require exponentially more effort in the main search. By detecting forced wins early, VCF effectively ``prunes'' enormous subtrees that would otherwise need deep exploration.
+
+Remarkably, the NPS actually \emph{increases} to 3.80 million with VCF enabled (compared to 2.75--2.77 million for other configurations). This counterintuitive result occurs because VCF searches are highly selective---they consider only forcing moves (threats), which constitute a tiny fraction of the full move set. When a VCF search succeeds, it terminates the entire subtree immediately with a definitive evaluation, avoiding the expensive work of evaluating many quiet positions. This demonstrates that \textbf{specialized tactical search is not just deeper but also faster} when forcing sequences dominate the position.
+
+\section{Discussion}
+
+\subsection{Strengths}
+
+\subsubsection{Hardware-Level Optimizations}
+The engine effectively utilizes modern CPU features as detailed throughout this report:
+\begin{itemize}
+    \item \textbf{\texttt{\_pdep\_u64}}: Parallel bit deposit for threat decoding (single instruction vs. 8 operations)
+    \item \textbf{\texttt{popcount}}: Fast bit counting for pattern severity calculation
+    \item \textbf{\texttt{countr\_zero}}: Leading zero count for efficient bitmask iteration
+    \item \textbf{Cache-line alignment}: Prevents false sharing in multi-threaded node counting
+    \item \textbf{64-bit atomic TT access}: Lock-free concurrent reads/writes
+\end{itemize}
+
+\subsubsection{Zero-Allocation Search Architecture}
+The \texttt{inplace\_vector} container eliminates all heap allocations during the critical search phase:
+\begin{itemize}
+    \item Predictable, bounded memory footprint
+    \item No allocator thread contention
+    \item Maximum cache locality for move lists
+    \item Compile-time capacity checking
+\end{itemize}
+
+\subsubsection{Interruptible Search with Minimal Overhead}
+The \texttt{POLL\_NODES\_MASK} technique provides:
+\begin{itemize}
+    \item Sub-5ms search termination latency
+    \item Only 0.02\% overhead from stop flag checks
+    \item Clean separation of timing logic from search logic
+\end{itemize}
+
+The timer thread utilizes \texttt{std::condition\_variable} to wait for the timeout. This allows the search thread to wake up and terminate the timer immediately upon search completion, preventing the engine from hanging unnecessarily if a move is found early.
+
+\subsubsection{VCF Integration}
+The tight integration of VCF search with main PVS search enables:
+\begin{itemize}
+    \item Detection of forced wins beyond main search horizon
+    \item Early pruning when opponent has unstoppable threat
+    \item Shared node counting and stop flag infrastructure
+\end{itemize}
+
+\subsection{Limitations}
+
+\subsubsection{Incomplete Experimental Coverage}
+Due to time constraints in this iteration, specific experimental metrics were not collected:
+\begin{itemize}
+    \item \textbf{VCF Win Rate Analysis}: Quantitative measurement of VCF's impact on win rate in self-play matches and tactical puzzle solving was not performed. While Table~\ref{tab:depth} demonstrates VCF's dramatic effect on search depth, explicit win-rate benchmarks would provide additional validation of its tactical effectiveness.
+    \item \textbf{Cache and TLB Profiling}: Detailed \texttt{perf} analysis comparing L1/L3 cache miss rates and TLB miss rates with and without Huge Pages remains incomplete. Although the memory-efficient design and Huge Page support are implemented, empirical profiling data is needed to quantify their performance impact.
+
+\end{itemize}
+
+Future work should include comprehensive profiling to validate the theoretical benefits of these optimizations.
+
+\subsubsection{Horizon Effect}
+Despite VCF search, the engine can still miss:
+\begin{itemize}
+    \item Non-forcing winning sequences (positional wins)
+    \item Threats that require ``quiet'' preparation moves
+    \item Complex defensive resources that neutralize VCF attacks
+\end{itemize}
+
+\subsubsection{Transposition Table Limitations}
+\begin{itemize}
+    \item \textbf{Memory consumption}: Default 64 MB; larger sizes improve hit rates but consume RAM
+    \item \textbf{Hash collisions}: 16-bit key verification $\rightarrow$ $\frac{1}{65536}$ false positive rate
+    \item \textbf{Generation overflow}: 5-bit counter wraps at 32 searches; very long sessions may evict useful entries
+\end{itemize}
+
+\subsubsection{Evaluation Function Simplicity}
+The hand-crafted pattern-based evaluation:
+\begin{itemize}
+    \item Cannot learn subtle positional concepts
+    \item May misjudge novel positions outside training intuition
+    \item Requires manual tuning of threat values
+\end{itemize}
+
+\subsubsection{Performance Variance}
+While the engine is functionally portable across architectures, performance varies with available hardware acceleration. On CPUs with hardware-accelerated PDEP instructions (Intel Haswell+ and AMD Zen3+), threat decoding and related bit-manipulation routines achieve optimal throughput. On platforms lacking BMI2 support (such as Apple Silicon or older x86/AMD CPUs), the engine uses the software fallback implementation for PDEP which is functionally equivalent but significantly slower, resulting in reduced node throughput and higher latency.
+
+\subsection{Future Improvements}
+
+\subsubsection{Opening Book}
+Implementing a pre-computed opening book would:
+\begin{itemize}
+    \item Eliminate search time in known positions.
+    \item Ensure consistent play of theoretically strong openings.
+    \item Allow style customization (aggressive vs. solid).
+\end{itemize}
+
+\subsubsection{Renju Rule Support}
+Standard Gomoku is solved (first-player win). Renju rules restrict Black's winning patterns, creating a balanced competitive game. Supporting Renju would require:
+\begin{itemize}
+    \item Detection of forbidden moves (double-three, double-four, overline).
+    \item Modified evaluation to account for rule asymmetry.
+    \item Separate threat tables for Black vs. White.
+\end{itemize}
+
+\subsubsection{Neural Network Evaluation}
+A hybrid approach utilizing neural networks could provide:
+\begin{itemize}
+    \item \textbf{NNUE Architecture}: Efficiently updateable evaluation for high-speed inference on CPU.
+    \item \textbf{Policy Network}: Improved move ordering to guide the search toward promising lines earlier.
+    \item \textbf{Positional Judgment}: Superior evaluation in quiet positions where tactical search is less effective.
+\end{itemize}
+
+\subsubsection{Automated Parameter Tuning}
+The current evaluation function relies on heuristic weights manually tuned based on intuition. Implementing an automated tuning pipeline via algorithms like \textbf{SPSA (Simultaneous Perturbation Stochastic Approximation)} or \textbf{Texel tuning} would:
+\begin{itemize}
+    \item \textbf{Optimize Parameters}: Mathematically refine scoring weights (e.g., the \texttt{EVAL} array) by analyzing thousands of self-play games.
+    \item \textbf{Remove Bias}: Eliminate human bias from the evaluation logic, replacing intuition with empirically derived values.
+    \item \textbf{Maximize Strength}: Systematically improve the engine's playing strength through continuous, data-driven adjustment.
+\end{itemize}
+
+\section{Conclusion}
+
+This report presented a comprehensive technical analysis of a high-performance Gomoku engine implemented in modern C++20. The key contributions and design decisions include:
+
+\begin{enumerate}
+    \item \textbf{Bitboard Representation}: The board state is encoded in 16-bit masks per line, with threat detection accelerated by \texttt{\_pdep\_u64} parallel bit deposit. Pre-computed lookup tables (1.75 MB) fit in L2/L3 cache, enabling rapid threat evaluation.
+
+    \item \textbf{Negamax + PVS Search with VCF Integration}: The search algorithm uses the Negamax framework enhanced with Principal Variation Search for efficient null-window probing. The integrated VCF (Victory by Continuous Four) solver acts as a specialized ``mate finder,'' detecting forced wins beyond the main search horizon.
+
+    \item \textbf{Lock-Free Transposition Table}: By bit-packing all TT entry data into exactly 64 bits, the engine achieves lock-free concurrent access via atomic operations. The generation-aware replacement strategy balances freshness and depth-preference.
+
+    \item \textbf{Lazy SMP Parallelization}: Multiple threads search independently, sharing only the transposition table. This minimal-synchronization approach provides excellent scaling with simple implementation.
+
+    \item \textbf{Zero-Allocation Search via \texttt{inplace\_vector}}: All move lists are stored on the stack, eliminating heap allocation overhead and maximizing cache locality.
+
+    \item \textbf{Memory Hierarchy Optimization}: Huge Pages reduce TLB misses for the transposition table; cache-line-aligned \texttt{ThreadData} prevents false sharing; the \texttt{POLL\_NODES\_MASK} technique minimizes atomic operation overhead.
+\end{enumerate}
+
+The engine demonstrates that careful attention to algorithmic design, data structure selection, and hardware-level optimization can produce a competitive game-playing program. By understanding CPU architecture (cache hierarchy, instruction latency, atomicity guarantees) and exploiting specialized hardware instructions (BMI2), the implementation achieves multi-million nodes per second throughput while maintaining clean, maintainable code.
+
+Future work includes opening book integration, Renju rule support, and potential neural network evaluation hybridization to further strengthen positional play.
+
+% ============================================================
+% REFERENCES
+% ============================================================
+\begin{thebibliography}{99}
+
+\bibitem{allis1994}
+L.V. Allis, H.J. van den Herik, and M.P.H. Huntjens, ``Go-Moku and Threat-Space Search,'' \emph{Computational Intelligence}, vol. 12, no. 1, pp. 25--63, 1996.
+
+\bibitem{pvs1983}
+A. Reinefeld, ``An Improvement to the Scout Tree-Search Algorithm,'' \emph{ICCA Journal}, vol. 6, no. 4, pp. 4--14, 1983.
+
+\bibitem{zobrist1970}
+A.L. Zobrist, ``A New Hashing Method with Application for Game Playing,'' Technical Report 88, Computer Sciences Department, University of Wisconsin, Madison, 1970.
+
+\bibitem{lazysmp2013}
+L. Linscott, ``Lazy SMP, a parallel search algorithm,'' TalkChess.com forum, 2013. Available: \url{http://www.talkchess.com/}
+
+\bibitem{fastrange}
+D. Lemire, ``Fast Range Reduction Revisited,'' Blog post, 2019. Available: \url{https://lemire.me/blog/}
+
+\bibitem{bmi2}
+Intel Corporation, ``Intel 64 and IA-32 Architectures Software Developer's Manual,'' Volume 2: Instruction Set Reference, Chapter BMI2, 2023.
+
+\bibitem{hugepages}
+M. Gorman, ``Understanding the Linux Virtual Memory Manager,'' Prentice Hall, 2004. Chapter on Huge Pages and TLB optimization.
+
+\bibitem{argparse}
+P. Ranav, ``argparse: Argument Parser for Modern C++,'' GitHub repository, 2019. Available: \url{https://github.com/p-ranav/argparse}
+
+\bibitem{czajka2020}
+T. Czajka, ``Tournament-winning Gomoku AI,'' Tech blog, 2021. Available: \url{https://blog.tcz.hu/gomoku.html}. (Comprehensive threat classification and VCF search theory)
+
+\bibitem{pyperf}
+V. Stinner, ``pyperf: Benchmarking tool with system tuning,'' Python Package Index, 2023. Available: \url{https://pyperf.readthedocs.io/}
+
+\end{thebibliography}
+
+% ============================================================
+% APPENDIX: SOURCE FILE REFERENCE
+% ============================================================
+\appendix
+\section{Source File Reference}
+
+\begin{table}[H]
+\centering
+\caption{Source Files and Their Responsibilities}
+\begin{tabular}{ll}
+\toprule
+\textbf{File} & \textbf{Description} \\
+\midrule
+\texttt{src/board.hpp/cpp} & Board representation, bitboards, threat tables \\
+\texttt{src/engine.hpp/cpp} & Search algorithms (PVS, VCF), thread coordination \\
+\texttt{src/tptable.hpp/cpp} & Transposition table with lock-free access \\
+\texttt{src/zobrist.hpp/cpp} & Compile-time Zobrist key generation \\
+\texttt{src/thread.hpp/cpp} & Thread pool implementation \\
+\texttt{src/memory.hpp/cpp} & Huge page allocation \\
+\texttt{src/types.hpp} & Type definitions, threat enums, evaluation values \\
+\texttt{src/misc.hpp} & Utilities: \texttt{mul\_hi64}, \texttt{SplitMix64}, etc. \\
+\texttt{include/ryehl/inplace\_vector.hpp} & Zero-allocation container \\
+\texttt{include/argparse/argparse.hpp} & Command-line argument parsing \cite{argparse} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
